@@ -286,9 +286,12 @@
     <div class="section-title" id="lobbySectionTitle">📌 오늘 배정된 구역 (참여할 구역을 선택하세요)</div>
     <div class="lobby-list" id="lobbyList"></div>
 
-    <!-- 3. 참여한 구역 카드 상세 -->
-    <div id="activeZoneSection">
-      <div class="section-title">📝 참여 중인 구역 카드</div>
+        <!-- 3. 참여한 구역 카드 상세 -->
+    <div id="activeZoneSection" style="display:none;">
+      <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>📝 참여 중인 구역 카드</span>
+        <button type="button" onclick="exitActiveZoneScreen()" style="background:#475569; color:#fff; border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:bold; cursor:pointer;">← 나가기</button>
+      </div>
       <div class="summary-card">
         <div class="summary-top">
           <div class="zone-title" id="currentZoneTitle">구역명</div>
@@ -299,7 +302,7 @@
       </div>
       <div class="house-list" id="houseList"></div>
     </div>
-  </div>
+
 
   <!-- 달력 및 개인 배정 팝업 -->
   <div class="modal-overlay" id="calendarModal" onclick="closeCalendarModal()">
@@ -1103,7 +1106,7 @@ function exportCurrentDataToExcel() {
              const categories = [
           { key: "아파트", icon: "🏢", title: "아파트 구역", bg: "#eff6ff", border: "#93c5fd", text: "#1d4ed8" },
           { key: "상가", icon: "🏪", title: "상가 구역", bg: "#f0fdf4", border: "#86efac", text: "#15803d" },
-          { key: "일반구역", icon: "🏘️", title: "일반 구역", bg: "#fefce8", border: "#fde047", text: "#a16207" },
+          { key: "일반구역", icon: "🏘️", title: "일반&빌라 구역", bg: "#fefce8", border: "#fde047", text: "#a16207" },
           { key: "보류", icon: "⏸️", title: "보류 구역 (배정중지)", bg: "#f1f5f9", border: "#cbd5e1", text: "#475569" }
         ];
 
@@ -1527,45 +1530,44 @@ function exportCurrentDataToExcel() {
       renderLobby();
       renderActiveZone();
     }
+    var currentUser = window.currentUser || null;
 
-    function renderActiveZone() {
+          function renderActiveZone() {
       const sec = document.getElementById("activeZoneSection");
       if (!sec) return;
-      const z = ZONES_DATA.find(item => item.id === selectedZoneId);
+      const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
+
+      const lobbyList = document.getElementById("lobbyList");
+      const lobbyTitle = lobbyList ? lobbyList.previousElementSibling : null;
 
       if (!z) {
+        // 구역에서 나왔을 때: 구역 체크 화면만 숨기고 로비 목록만 다시 표시 (로그인/관리자 창 건드리지 않음)
         sec.style.display = "none";
+        if (lobbyList) lobbyList.style.display = "";
+        if (lobbyTitle) lobbyTitle.style.display = "";
         return;
       }
 
+      // 구역에 들어갔을 때: 로비 목록만 숨기고 구역 체크 화면만 단독 표시
+      if (lobbyList) lobbyList.style.display = "none";
+      if (lobbyTitle) lobbyTitle.style.display = "none";
       sec.style.display = "block";
+
       const prog = getZoneProgress(z);
 
-      const titleEl = document.getElementById("activeZoneTitle") || sec.querySelector(".zone-title");
+      const titleEl = document.getElementById("currentZoneTitle") || document.getElementById("activeZoneTitle") || sec.querySelector(".zone-title");
       if (titleEl) titleEl.innerText = z.name;
 
-      const progEl = document.getElementById("activeZoneProgress") || sec.querySelector(".progress-text");
+      const progEl = document.getElementById("progressText") || document.getElementById("activeZoneProgress") || sec.querySelector(".progress-text");
       if (progEl) progEl.innerText = prog.percent + "% (" + prog.done + "/" + prog.total + ")";
-  
-      // ▼ 기존 const barFill = ... ~ if (barFill) { ... } 를 지우고 아래 코드로 교체하세요!
-      const summaryCard = sec.querySelector(".summary-card");
-      if (summaryCard) {
-        const allDivs = summaryCard.querySelectorAll("div");
-        allDivs.forEach(function(d) {
-          // 높이가 15px 이하인 얇은 막대(게이지)의 안쪽 칸을 자동으로 찾아 채움
-          if (d.parentElement && d.parentElement.offsetHeight > 0 && d.parentElement.offsetHeight <= 15 && d.children.length === 0) {
-            d.style.height = "100%";
-            d.style.borderRadius = "999px";
-            d.style.transition = "width 0.3s ease";
-            d.style.width = prog.percent + "%";
-            d.style.backgroundColor = (prog.percent === 100) ? "#16a34a" : "#3b82f6";
-          }
-        });
+
+      const barFill = document.getElementById("progressBar");
+      if (barFill) {
+        barFill.style.width = prog.percent + "%";
+        barFill.style.backgroundColor = (prog.percent === 100) ? "#16a34a" : "#3b82f6";
       }
 
-
-      const memBar = document.getElementById("activeTeamMembers") || sec.querySelector(".team-members-bar");
-
+      const memBar = document.getElementById("teamMembersBar") || document.getElementById("activeTeamMembers") || sec.querySelector(".team-members-bar");
       if (memBar) {
         memBar.innerHTML = z.members.map(function(m) {
           return '<span style="background:#e0e7ff; color:#3730a3; padding:3px 8px; border-radius:12px; font-size:12px; font-weight:600;">👤 ' + m + '</span>';
@@ -1598,7 +1600,31 @@ function exportCurrentDataToExcel() {
         item.innerHTML = '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:15px;">' + h.address + '</strong><button type="button" onclick="openMemoModal(' + h.id + ')" style="background:#eff6ff; color:#2563eb; border:none; padding:4px 8px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">✏️ 메모</button></div>' + memoHtml + userHtml + '<div style="display:flex; gap:6px;">' + btns + '</div>';
         houseList.appendChild(item);
       });
+
+      // ★ 가장 아랫줄 [구역 나가기] 버튼
+      const bottomExitWrap = document.createElement("div");
+      bottomExitWrap.style.cssText = "margin:20px 20px 36px 20px;";
+      bottomExitWrap.innerHTML = '<button type="button" onclick="exitActiveZoneScreen()" style="width:100%; padding:14px; background:#475569; color:#fff; border:none; border-radius:12px; font-size:15px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.1);">← 구역 나가기</button>';
+      houseList.appendChild(bottomExitWrap);
     }
+
+
+    // ★ 상단/하단 [나가기] 공통 실행 함수 (화면 전환 복귀)
+      function exitActiveZoneScreen() {
+      const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
+      if (z && Array.isArray(z.members) && currentUser && currentUser.name) {
+        z.members = z.members.filter(m => m !== currentUser.name);
+        saveZones();
+      }
+      selectedZoneId = null;
+      renderActiveZone();
+      renderLobby();
+      if (typeof renderAdminPanel === "function" && typeof isAdminUser === "function" && isAdminUser(currentUser)) {
+        renderAdminPanel();
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+
 
 
       function setHouseStatus(houseId, newStatus) {
@@ -2680,5 +2706,4 @@ document.addEventListener("click", function(e) {
 
 </body>
 </html>
-
 
