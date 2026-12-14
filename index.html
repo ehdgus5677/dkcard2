@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>양주덕계회중 온라인 구역카드</title>
+  <link rel="manifest" href="./manifest.json">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="온라인구역카드">
+  <meta name="theme-color" content="#1e293b">
   <!-- ★ 네이버·크롬·사파리 100% 호환 '구역카드' 아이콘 설정 -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="구역카드">
@@ -204,6 +210,8 @@
           <label class="checkbox-label"><input type="checkbox" id="autoLogin"><span>자동 로그인</span></label>
         </div>
         <button type="submit" class="btn-login">로그인</button>
+<button type="button" id="btnInstallApp" onclick="installWebApp()" style="width:100%; margin-top:10px; background:#0284c7; color:#fff; border:none; padding:11px; border-radius:8px; font-size:13px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">📲 홈 화면에 앱 추가</button>
+
         <p class="error-msg" id="errorMsg">이름 또는 비밀번호를 확인해 주세요.</p>
       </form>
     </div>
@@ -2347,6 +2355,81 @@ function toggleUserRole(idx) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+    }
+      // ★ 1. 서비스 워커 등록 (브라우저 자동 설치 팝업 활성화 필수 조건)
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(function(err) {
+        console.log("SW 등록 실패:", err);
+      });
+    }
+
+    // 이미 앱으로 실행 중이거나 설치 완료 시 버튼 숨김
+    (function checkInstalled() {
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
+      const alreadyInstalled = localStorage.getItem("pwa_installed") === "1";
+      if (isStandalone || alreadyInstalled) {
+        const btn = document.getElementById("btnInstallApp");
+        if (btn) btn.style.display = "none";
+      }
+    })();
+
+
+    // ★ 2. 브라우저 자동 설치 이벤트 감지
+    let deferredInstallPrompt = null;
+    window.addEventListener("beforeinstallprompt", function(e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      // 설치된 적이 없을 때만 버튼 표시
+      if (localStorage.getItem("pwa_installed") !== "1") {
+        const btn = document.getElementById("btnInstallApp");
+        if (btn) btn.style.display = "flex";
+      }
+    });
+
+    // 설치가 완료되면 기록 저장 후 버튼 즉시 숨김
+    window.addEventListener("appinstalled", function() {
+      deferredInstallPrompt = null;
+      localStorage.setItem("pwa_installed", "1");
+      const btn = document.getElementById("btnInstallApp");
+      if (btn) btn.style.display = "none";
+      alert("홈 화면(바탕화면)에 앱이 성공적으로 설치되었습니다!");
+    });
+
+    // ★ 3. 버튼 클릭 시 기기별 맞춤 설치 실행
+    function installWebApp() {
+      const ua = navigator.userAgent.toLowerCase();
+      const isKakao = ua.indexOf("kakaotalk") > -1;
+      const isIOS = /iphone|ipad|ipod/.test(ua);
+
+      if (isKakao) {
+        alert("카카오톡 내부 화면에서는 바로 설치가 제한됩니다.\n\n우측 하단 [⋮] 메뉴를 누른 뒤 [다른 브라우저로 열기]를 선택해 주세요!");
+        return;
+      }
+
+      // 안드로이드 / PC 크롬·엣지: 자동 설치 팝업 실행
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(function(choiceResult) {
+          if (choiceResult.outcome === "accepted") {
+            localStorage.setItem("pwa_installed", "1");
+            const btn = document.getElementById("btnInstallApp");
+            if (btn) btn.style.display = "none";
+            deferredInstallPrompt = null;
+          }
+        });
+        return;
+      }
+
+      // 아이폰(Safari) 안내 후 완료 기록
+      if (isIOS) {
+        alert("아이폰(Safari) 홈 화면 추가 방법:\n\n1. 화면 하단 가운데 [공유(□↑)] 버튼 클릭\n2. 아래로 내려 [홈 화면에 추가] 선택\n3. 우측 상단 [추가] 클릭");
+        localStorage.setItem("pwa_installed", "1");
+        const btn = document.getElementById("btnInstallApp");
+        if (btn) btn.style.display = "none";
+        return;
+      }
+
+      alert("브라우저 우측 상단 [⋮] 메뉴에서 [앱 설치] 또는 [홈 화면에 추가]를 눌러주세요!");
     }
 
 
