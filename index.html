@@ -2715,6 +2715,22 @@ document.addEventListener("click", function(e) {
 });
 </script>
 
+<script>
+window.onerror = function(msg, url, line) {
+  alert("에러발생: " + msg + " (" + line + "줄)");
+};
+document.addEventListener("touchend", function(e) {
+  const btn = e.target.closest("button");
+  if (btn && !btn.disabled) {
+    // 아이폰에서 터치된 버튼 강제 클릭 보완
+    if (btn.getAttribute("onclick")) {
+      e.preventDefault();
+      btn.click();
+    }
+  }
+}, { passive: false });
+</script>
+
 </body>
 </html>
 
