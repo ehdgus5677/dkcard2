@@ -412,10 +412,14 @@ function openZoneMap(zoneId) {
       if (db) db.ref("dkcard/users").set(USERS);
     }
 
-      function saveZones() {
+     function saveZones() {
       const targetList = Array.isArray(ZONES_DATA) ? ZONES_DATA : (window.ZONES_DATA || []);
       window.ZONES_DATA = targetList;
-      localStorage.setItem("zonePctApp_v1", JSON.stringify(targetList));
+      try {
+        localStorage.setItem("zonePctApp_v1", JSON.stringify(targetList));
+      } catch (e) {
+        console.warn("로컬 저장소 용량 초과(Firebase로 동기화됨):", e);
+      }
       if (db) {
         if (targetList.length === 0) {
           db.ref("dkcard/zones").set("__EMPTY__");
@@ -2716,21 +2720,15 @@ document.addEventListener("click", function(e) {
 </script>
 
 <script>
-window.onerror = function(msg, url, line) {
-  alert("에러발생: " + msg + " (" + line + "줄)");
-};
 document.addEventListener("touchend", function(e) {
   const btn = e.target.closest("button");
-  if (btn && !btn.disabled) {
-    // 아이폰에서 터치된 버튼 강제 클릭 보완
-    if (btn.getAttribute("onclick")) {
-      e.preventDefault();
-      btn.click();
-    }
+  if (btn && !btn.disabled && btn.getAttribute("onclick")) {
+    e.preventDefault();
+    btn.click();
   }
 }, { passive: false });
-</script>
 
+</script>
 </body>
 </html>
 
