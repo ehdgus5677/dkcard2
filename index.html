@@ -1520,24 +1520,28 @@ function exportCurrentDataToExcel() {
       renderLobby();
       renderActiveZone();
     }
-    function toggleJoinZone(zoneId) {
+        function toggleJoinZone(zoneId) {
+      const me = currentUser || window.currentUser;
+      if (!me) return alert("로그인 정보가 확인되지 않았습니다. 다시 로그인해 주세요.");
       const z = ZONES_DATA.find(item => String(item.id) === String(zoneId));
       if (!z) return;
-      const idx = z.members.indexOf(currentUser.name);
+      if (!Array.isArray(z.members)) z.members = [];
+      const idx = z.members.indexOf(me.name);
 
       if (idx > -1) {
         z.members.splice(idx, 1);
-        if (selectedZoneId === zoneId) selectedZoneId = null;
+        if (String(selectedZoneId) === String(zoneId)) selectedZoneId = null;
       } else {
         if (z.members.length >= 6) return alert("최대 6명까지만 참여할 수 있습니다.");
-        z.members.push(currentUser.name);
+        z.members.push(me.name);
         selectedZoneId = zoneId;
       }
       saveZones();
       renderLobby();
       renderActiveZone();
     }
-    var currentUser = window.currentUser || null;
+
+var currentUser = window.currentUser || null;
 
           function renderActiveZone() {
       const sec = document.getElementById("activeZoneSection");
