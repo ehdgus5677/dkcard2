@@ -874,8 +874,8 @@ function getLeaderNamesByDate(dateStr) {
 
       
 
-function exportCurrentDataToExcel() {
-          let csv = "\uFEFF구역번호,구역명,구역대표주소,진행률,1차배정일,2차배정일,인도자\n";
+ function exportCurrentDataToExcel() {
+      let csv = "\uFEFF구역번호,구역명,구역대표주소,진행률,1차배정일,2차배정일,인도자,개인배정자,개인배정일\n";
 
       ZONES_DATA.forEach(function(z) {
         const prog = getZoneProgress(z);
@@ -892,6 +892,9 @@ function exportCurrentDataToExcel() {
           leaderText = l1 || l2 || z.assignedLeader || "";
         }
 
+        const pAssignee = (z.personalAssignee || "").replace(/,/g, " ");
+        const pDate = z.personalAssignedDate || "";
+
         const row = [
           z.zoneNum || "",
           (z.rawZoneName || z.name.replace(/^\[.*?\]\s*/, "")).replace(/,/g, " "),
@@ -899,7 +902,9 @@ function exportCurrentDataToExcel() {
           prog.percent + "% (" + prog.done + "/" + prog.total + ")",
           d1,
           d2,
-          leaderText.replace(/,/g, " ")
+          leaderText.replace(/,/g, " "),
+          pAssignee,
+          pDate
         ];
         csv += row.join(",") + "\n";
       });
@@ -910,7 +915,6 @@ function exportCurrentDataToExcel() {
       link.download = "구역카드_요약백업_" + getTodayString() + ".csv";
       link.click();
     }
-
           let adminFolderFilter = null; // null(폴더 목록), "아파트", "상가", "일반구역"
     let adminOnlyUnassigned = false;
     let adminSearchKeyword = "";
@@ -1104,7 +1108,7 @@ function exportCurrentDataToExcel() {
       renderAdminZoneBody();
     }
 
-    function renderAdminZoneBody() {
+   function renderAdminZoneBody() {
       const body = document.getElementById("adminZoneBody");
       if (!body) return;
       body.innerHTML = "";
@@ -1112,12 +1116,13 @@ function exportCurrentDataToExcel() {
 
       const isSearching = adminSearchKeyword.length > 0;
 
-      // 1단계: 폴더 선택 전 & 검색 중이 아닐 때 -> 큰 폴더 박스 3개 표시
+      // 1단계: 폴더 선택 전 & 검색 중이 아닐 때 -> 큰 폴더 박스 5개 표시 (개인구역 폴더 포함)
       if (!adminFolderFilter && !isSearching) {
-             const categories = [
+        const categories = [
           { key: "아파트", icon: "🏢", title: "아파트 구역", bg: "#eff6ff", border: "#93c5fd", text: "#1d4ed8" },
           { key: "상가", icon: "🏪", title: "상가 구역", bg: "#f0fdf4", border: "#86efac", text: "#15803d" },
           { key: "일반구역", icon: "🏘️", title: "일반&빌라 구역", bg: "#fefce8", border: "#fde047", text: "#a16207" },
+          { key: "개인구역", icon: "👤", title: "개인구역 (전담배정)", bg: "#f0fdfa", border: "#5eead4", text: "#0f766e" },
           { key: "보류", icon: "⏸️", title: "보류 구역 (배정중지)", bg: "#f1f5f9", border: "#cbd5e1", text: "#475569" }
         ];
 
@@ -1125,9 +1130,19 @@ function exportCurrentDataToExcel() {
         folderGrid.style.cssText = "display:grid; grid-template-columns:1fr; gap:10px;";
 
         categories.forEach(function(cat) {
-          const catZones = ZONES_DATA.filter(function(z) { return getZoneCategory(z) === cat.key; });
-          const unassignedCount = catZones.filter(function(z) { return !z.assignedDate && !z.firstDate; }).length;
-          const displayCount = adminOnlyUnassigned ? unassignedCount : catZones.length;
+          let catZones = [];
+          if (cat.key === "개인구역") {
+            catZones = ZONES_DATA.filter(function(z) { return z.personalAssignee && z.personalAssignee.trim() !== ""; });
+          } else {
+            catZones = ZONES_DATA.filter(function(z) { return getZoneCategory(z) === cat.key; });
+          }
+
+          const unassignedCount = catZones.filter(function(z) { return !z.assignedDate && !z.firstDate && !z.personalAssignee; }).length;
+          const displayCount = (cat.key === "개인구역") ? catZones.length : (adminOnlyUnassigned ? unassignedCount : catZones.length);
+
+          const subText = (cat.key === "개인구역")
+            ? ('현재 개인 배정됨 <b style="color:#0f766e;">' + catZones.length + '개</b>')
+            : ('전체 ' + catZones.length + '개 · 미배정 <b style="color:#dc2626;">' + unassignedCount + '개</b>');
 
           const box = document.createElement("div");
           box.style.cssText = "display:flex; align-items:center; justify-content:space-between; padding:16px 18px; background:" + cat.bg + "; border:2px solid " + cat.border + "; border-radius:12px; cursor:pointer; transition:transform 0.1s;";
@@ -1137,7 +1152,7 @@ function exportCurrentDataToExcel() {
               '<span style="font-size:26px;">' + cat.icon + '</span>' +
               '<div>' +
                 '<div style="font-weight:800; font-size:15px; color:#1e293b;">' + cat.title + '</div>' +
-                '<div style="font-size:12px; color:#64748b; margin-top:2px;">전체 ' + catZones.length + '개 · 미배정 <b style="color:#dc2626;">' + unassignedCount + '개</b></div>' +
+                '<div style="font-size:12px; color:#64748b; margin-top:2px;">' + subText + '</div>' +
               '</div>' +
             '</div>' +
             '<div style="font-weight:800; font-size:14px; color:' + cat.text + '; background:#fff; padding:6px 12px; border-radius:20px; border:1px solid ' + cat.border + ';">' + displayCount + '개 열기 ➔</div>';
@@ -1148,7 +1163,7 @@ function exportCurrentDataToExcel() {
         return;
       }
 
-           // 2단계: 폴더 진입 후 또는 검색 중일 때 -> 상단 뒤로가기 헤더 + 선택 삭제 바 표시
+      // 2단계: 폴더 진입 후 또는 검색 중일 때 -> 상단 뒤로가기 헤더 + 선택 삭제 바 표시
       const navHeader = document.createElement("div");
       navHeader.style.cssText = "display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:8px 10px; background:#e2e8f0; border-radius:8px; margin-bottom:10px;";
       const headerLabel = isSearching ? ("🔍 '" + escapeHtml(adminSearchKeyword) + "' 검색 결과") : ("📂 " + adminFolderFilter + " 폴더");
@@ -1162,20 +1177,30 @@ function exportCurrentDataToExcel() {
             '<input type="checkbox" id="adminSelectAllChk" onchange="toggleSelectAllVisibleZones(this.checked)" style="width:14px; height:14px; cursor:pointer;"> 전체선택' +
           '</label>' +
           '<button type="button" id="btnBulkDeleteZones" onclick="deleteSelectedZones()" style="display:none; background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">🗑️ 선택 삭제 (0)</button>' +
-        '<button type="button" id="btnBulkHoldZones" onclick="holdSelectedZones()" style="display:none; background:#f59e0b; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">⏸️ 선택 보류 (0)</button>' +
-        '<button type="button" id="btnBulkRestoreZones" onclick="restoreSelectedZones()" style="display:none; background:#10b981; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">▶️ 선택 복구 (0)</button>' +
-      '</div>';
+          '<button type="button" id="btnBulkHoldZones" onclick="holdSelectedZones()" style="display:none; background:#f59e0b; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">⏸️ 선택 보류 (0)</button>' +
+          '<button type="button" id="btnBulkRestoreZones" onclick="restoreSelectedZones()" style="display:none; background:#10b981; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">▶️ 선택 복구 (0)</button>' +
+        '</div>';
 
       body.appendChild(navHeader);
 
       let filteredZones = ZONES_DATA.filter(function(z) {
-        if (!isSearching && getZoneCategory(z) !== adminFolderFilter) return false;
-        if (adminOnlyUnassigned && (z.assignedDate || z.firstDate || z.personalAssignee)) return false;
-        if (isSearching && z.name.toLowerCase().indexOf(adminSearchKeyword) === -1) return false;
+        if (!isSearching) {
+          if (adminFolderFilter === "개인구역") {
+            if (!z.personalAssignee || z.personalAssignee.trim() === "") return false;
+          } else {
+            if (getZoneCategory(z) !== adminFolderFilter) return false;
+          }
+        }
+        if (adminFolderFilter !== "개인구역" && adminOnlyUnassigned && (z.assignedDate || z.firstDate || z.personalAssignee)) return false;
+        if (isSearching) {
+          const matchName = z.name.toLowerCase().indexOf(adminSearchKeyword) > -1;
+          const matchAssignee = z.personalAssignee && z.personalAssignee.toLowerCase().indexOf(adminSearchKeyword) > -1;
+          if (!matchName && !matchAssignee) return false;
+        }
         return true;
       });
 
-      if (filteredZones.length === 0) {
+         if (filteredZones.length === 0) {
         const emptyDiv = document.createElement("div");
         emptyDiv.style.cssText = "padding:24px; text-align:center; color:#94a3b8; font-size:13px; background:#f8fafc; border-radius:8px;";
         emptyDiv.innerText = "조건에 해당하는 구역 카드가 없습니다.";
@@ -1252,7 +1277,6 @@ function exportCurrentDataToExcel() {
         });
       }
     }
-
 
 
 
