@@ -1236,22 +1236,24 @@ function getLeaderNamesByDate(dateStr) {
       }
 
       // 2단계: 폴더 진입 후 또는 검색 중일 때 -> 상단 뒤로가기 헤더 + 선택 삭제 바 표시
-      const navHeader = document.createElement("div");
-      navHeader.style.cssText = "display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:8px 10px; background:#e2e8f0; border-radius:8px; margin-bottom:10px;";
+          const navHeader = document.createElement("div");
+      navHeader.style.cssText = "display:flex; flex-direction:column; gap:8px; padding:10px; background:#e2e8f0; border-radius:8px; margin-bottom:10px;";
       const headerLabel = isSearching ? ("🔍 '" + escapeHtml(adminSearchKeyword) + "' 검색 결과") : ("📂 " + adminFolderFilter + " 폴더");
       navHeader.innerHTML =
-        '<div style="display:flex; align-items:center; gap:6px;">' +
-          '<button type="button" onclick="adminSearchKeyword=\'\'; const inp=document.getElementById(\'adminSearchInp\'); if(inp) inp.value=\'\'; selectAdminFolder(null)" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; padding:5px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">← 폴더 목록</button>' +
-          '<span style="font-weight:800; font-size:13px; color:#1e293b;">' + headerLabel + '</span>' +
-        '</div>' +
-        '<div style="display:flex; align-items:center; gap:6px;">' +
-          '<label style="display:flex; align-items:center; gap:4px; font-size:11px; font-weight:bold; color:#334155; background:#fff; padding:4px 8px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">' +
-            '<input type="checkbox" id="adminSelectAllChk" onchange="toggleSelectAllVisibleZones(this.checked)" style="width:14px; height:14px; cursor:pointer;"> 전체선택' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; width:100%;">' +
+          '<div style="display:flex; align-items:center; gap:6px; min-width:0;">' +
+            '<button type="button" onclick="adminSearchKeyword=\'\'; const inp=document.getElementById(\'adminSearchInp\'); if(inp) inp.value=\'\'; selectAdminFolder(null)" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;">← 폴더 목록</button>' +
+            '<span style="font-weight:800; font-size:13px; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + headerLabel + '</span>' +
+          '</div>' +
+          '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:bold; color:#334155; background:#fff; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; white-space:nowrap; flex-shrink:0;">' +
+            '<input type="checkbox" id="adminSelectAllChk" onchange="toggleSelectAllVisibleZones(this.checked)" style="width:15px; height:15px; margin:0; cursor:pointer;"> 전체선택' +
           '</label>' +
-          '<button type="button" id="btnBulkAssignZones" onclick="assignSelectedZones()" style="display:none; background:#6d28d9; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">📅 선택 배정 (0)</button>' +
-          '<button type="button" id="btnBulkDeleteZones" onclick="deleteSelectedZones()" style="display:none; background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">🗑️ 선택 삭제 (0)</button>' +
-          '<button type="button" id="btnBulkHoldZones" onclick="holdSelectedZones()" style="display:none; background:#f59e0b; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">⏸️ 선택 보류 (0)</button>' +
-          '<button type="button" id="btnBulkRestoreZones" onclick="restoreSelectedZones()" style="display:none; background:#10b981; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">▶️ 선택 복구 (0)</button>' +
+        '</div>' +
+        '<div id="bulkActionBtnRow" style="display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; width:100%;">' +
+          '<button type="button" id="btnBulkAssignZones" onclick="assignSelectedZones()" style="display:none; background:#6d28d9; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">📅 선택 배정 (0)</button>' +
+          '<button type="button" id="btnBulkDeleteZones" onclick="deleteSelectedZones()" style="display:none; background:#dc2626; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">🗑️ 선택 삭제 (0)</button>' +
+          '<button type="button" id="btnBulkHoldZones" onclick="holdSelectedZones()" style="display:none; background:#f59e0b; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">⏸️ 선택 보류 (0)</button>' +
+          '<button type="button" id="btnBulkRestoreZones" onclick="restoreSelectedZones()" style="display:none; background:#10b981; color:#fff; border:none; padding:8px 6px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; white-space:nowrap;">▶️ 선택 복구 (0)</button>' +
         '</div>';
 
       body.appendChild(navHeader);
