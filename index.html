@@ -942,13 +942,18 @@ function getLeaderNamesByDate(dateStr) {
       renderAdminZoneBody();
     }
 
-     function updateBulkDeleteBtn() {
+   function updateBulkDeleteBtn() {
       const checked = document.querySelectorAll(".zone-bulk-chk:checked");
+      const btnAssign = document.getElementById("btnBulkAssignZones");
       const btnDel = document.getElementById("btnBulkDeleteZones");
       const btnHold = document.getElementById("btnBulkHoldZones");
       const btnRestore = document.getElementById("btnBulkRestoreZones");
 
       if (checked.length > 0) {
+        if (btnAssign) {
+          btnAssign.style.display = "inline-block";
+          btnAssign.innerText = "📅 선택 배정 (" + checked.length + ")";
+        }
         if (btnDel) {
           btnDel.style.display = "inline-block";
           btnDel.innerText = "🗑️ 선택 삭제 (" + checked.length + ")";
@@ -962,6 +967,7 @@ function getLeaderNamesByDate(dateStr) {
           btnRestore.innerText = "▶️ 선택 복구 (" + checked.length + ")";
         }
       } else {
+        if (btnAssign) btnAssign.style.display = "none";
         if (btnDel) btnDel.style.display = "none";
         if (btnHold) btnHold.style.display = "none";
         if (btnRestore) btnRestore.style.display = "none";
@@ -1037,6 +1043,72 @@ function getLeaderNamesByDate(dateStr) {
       renderLobby();
       if (typeof renderActiveZone === "function") renderActiveZone();
       alert(holdCount + "개의 구역 카드가 보류 목록으로 일괄 이동되었습니다!");
+    }
+    function assignSelectedZones() {
+      const checked = Array.from(document.querySelectorAll(".zone-bulk-chk:checked"));
+      if (checked.length === 0) return;
+
+      // 다가오는 토요일 날짜 자동 계산 (기본값)
+      const now = new Date();
+      const day = now.getDay();
+      const diffToSat = (6 - day + 7) % 7;
+      const satDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToSat);
+      const defaultSat = satDate.getFullYear() + "-" + String(satDate.getMonth() + 1).padStart(2, "0") + "-" + String(satDate.getDate()).padStart(2, "0");
+
+      const targetDate = prompt("선택한 " + checked.length + "개 구역을 배정할 날짜를 입력해 주세요 (YYYY-MM-DD):", defaultSat);
+      if (targetDate === null) return;
+
+      const cleanDate = targetDate.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        alert("날짜 형식이 올바르지 않습니다. (예: 2026-12-26)");
+        return;
+      }
+
+      const leaderName = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(cleanDate) : "";
+      const targetIds = checked.map(function(cb) { return String(cb.value).trim(); });
+      let assignCount = 0;
+      let skipCount = 0;
+
+      for (let i = 0; i < ZONES_DATA.length; i++) {
+        const z = ZONES_DATA[i];
+        const currentId = String(z.id).trim();
+        if (targetIds.indexOf(currentId) > -1) {
+          const isHold = (typeof getZoneCategory === "function" && getZoneCategory(z) === "보류") || z.isHold === true;
+          if (isHold || (z.personalAssignee && z.personalAssignee.trim() !== "")) {
+            skipCount++;
+            continue;
+          }
+
+          if (!z.firstDate && z.assignedDate) z.firstDate = z.assignedDate;
+          if (!z.firstDate || z.firstDate === cleanDate) {
+            z.firstDate = cleanDate;
+            z.assignedDate = cleanDate;
+          } else {
+            z.secondDate = cleanDate;
+            z.assignedDate = z.firstDate;
+          }
+
+          const l1 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(z.firstDate) : "";
+          const l2 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(z.secondDate) : "";
+          z.firstLeader = l1;
+          z.secondLeader = l2;
+          z.assignedLeader = (l1 && l2) ? ("1차:" + l1 + " / 2차:" + l2) : (l1 || l2 || leaderName);
+          assignCount++;
+        }
+      }
+
+      if (window.ZONES_DATA && window.ZONES_DATA !== ZONES_DATA) {
+        window.ZONES_DATA = ZONES_DATA;
+      }
+
+      saveZones();
+      renderAdminPanel();
+      renderLobby();
+      if (typeof renderActiveZone === "function") renderActiveZone();
+
+      let msg = "✅ " + assignCount + "개 구역이 [" + cleanDate + "] 날짜로 일괄 배정되었습니다!";
+      if (skipCount > 0) msg += "\n(보류·개인배정 상태인 " + skipCount + "개 구역은 자동 제외됨)";
+      alert(msg);
     }
 
     function restoreSelectedZones() {
@@ -1176,6 +1248,7 @@ function getLeaderNamesByDate(dateStr) {
           '<label style="display:flex; align-items:center; gap:4px; font-size:11px; font-weight:bold; color:#334155; background:#fff; padding:4px 8px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">' +
             '<input type="checkbox" id="adminSelectAllChk" onchange="toggleSelectAllVisibleZones(this.checked)" style="width:14px; height:14px; cursor:pointer;"> 전체선택' +
           '</label>' +
+          '<button type="button" id="btnBulkAssignZones" onclick="assignSelectedZones()" style="display:none; background:#6d28d9; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">📅 선택 배정 (0)</button>' +
           '<button type="button" id="btnBulkDeleteZones" onclick="deleteSelectedZones()" style="display:none; background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">🗑️ 선택 삭제 (0)</button>' +
           '<button type="button" id="btnBulkHoldZones" onclick="holdSelectedZones()" style="display:none; background:#f59e0b; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">⏸️ 선택 보류 (0)</button>' +
           '<button type="button" id="btnBulkRestoreZones" onclick="restoreSelectedZones()" style="display:none; background:#10b981; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">▶️ 선택 복구 (0)</button>' +
