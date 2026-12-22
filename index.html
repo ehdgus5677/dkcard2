@@ -2744,13 +2744,36 @@ document.addEventListener("click", function(e) {
 </script>
 
 <script>
-document.addEventListener("touchend", function(e) {
-  const btn = e.target.closest("button");
-  if (btn && !btn.disabled && btn.getAttribute("onclick")) {
-    e.preventDefault();
-    btn.click();
-  }
-}, { passive: false });
+(function() {
+  let startX = 0, startY = 0, isMoved = false;
+
+  document.addEventListener("touchstart", function(e) {
+    if (e.touches && e.touches.length > 0) {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      isMoved = false;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchmove", function(e) {
+    if (e.touches && e.touches.length > 0) {
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      const dy = Math.abs(e.touches[0].clientY - startY);
+      if (dx > 10 || dy > 10) {
+        isMoved = true;
+      }
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", function(e) {
+    if (isMoved) return;
+    const btn = e.target.closest("button");
+    if (btn && !btn.disabled && btn.getAttribute("onclick")) {
+      e.preventDefault();
+      btn.click();
+    }
+  }, { passive: false });
+})();
 
 </script>
 </body>
