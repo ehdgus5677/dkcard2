@@ -549,52 +549,122 @@ function openZoneMap(zoneId) {
       if (modal) modal.style.display = "none";
     }
 
+         let userSearchKeyword = "";
+    let userSortMode = "default"; // default(등록순), nameAsc(가나다순), role(권한순)
+
     function renderUserList() {
       const tbody = document.getElementById("userListBody");
       if (!tbody) return;
+
+      // 1. 테이블 위쪽에 검색창 & 정렬 바가 없으면 자동 생성 (한글 조합 유지를 위해 1회만 생성)
+      const tableEl = tbody.closest("table");
+      if (tableEl && !document.getElementById("userFilterControls")) {
+        const ctrlBar = document.createElement("div");
+        ctrlBar.id = "userFilterControls";
+        ctrlBar.style.cssText = "display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; align-items:center;";
+        ctrlBar.innerHTML = `
+          <input type="text" id="userSearchInput" placeholder="🔍 이름 또는 권한 검색..."
+            oninput="userSearchKeyword = this.value.trim().toLowerCase(); renderUserList();"
+            style="flex:1; min-width:130px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+          <select id="userSortSelect" onchange="userSortMode = this.value; renderUserList();"
+            style="padding:7px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#f8fafc; font-weight:bold; color:#334155;">
+            <option value="default">정렬: 등록순</option>
+            <option value="nameAsc">정렬: 이름 가나다순</option>
+            <option value="role">정렬: 권한순 (관리자 우선)</option>
+          </select>
+        `;
+        tableEl.parentNode.insertBefore(ctrlBar, tableEl);
+      }
+
+      // 2. 원본 인덱스(idx)를 유지한 채 필터링 및 정렬
+      let mapped = USERS.map((u, idx) => ({ user: u, origIdx: idx }));
+
+      if (userSearchKeyword) {
+        mapped = mapped.filter(item => {
+          const n = (item.user.name || "").toLowerCase();
+          const r = (item.user.role || "일반").toLowerCase();
+          return n.includes(userSearchKeyword) || r.includes(userSearchKeyword);
+        });
+      }
+
+      if (userSortMode === "nameAsc") {
+        mapped.sort((a, b) => (a.user.name || "").localeCompare(b.user.name || "", "ko"));
+      } else if (userSortMode === "role") {
+        const roleRank = (role) => {
+          if (!role || role === "일반") return 9;
+          if (role === "관리자+장로" || role.includes("최고")) return 1;
+          if (role === "관리자") return 2;
+          if (role === "장로") return 3;
+          return 5;
+        };
+        mapped.sort((a, b) => {
+          const diff = roleRank(a.user.role) - roleRank(b.user.role);
+          return diff !== 0 ? diff : (a.user.name || "").localeCompare(b.user.name || "", "ko");
+        });
+      }
+
       tbody.innerHTML = "";
-      USERS.forEach((u, idx) => {
+      if (mapped.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" style="padding:16px; text-align:center; color:#94a3b8; font-size:13px;">검색 결과가 없습니다.</td></tr>`;
+        return;
+      }
+
+      mapped.forEach(({ user: u, origIdx: idx }) => {
         const tr = document.createElement("tr");
-        const isMaster = (isAdminUser(currentUser));
+        const curRole = u.role || "일반";
+        const isSelf = currentUser && u.name === currentUser.name;
+
+        const baseRoles = ["일반", "장로", "관리자", "관리자+장로"];
+        if (!baseRoles.includes(curRole)) baseRoles.push(curRole);
+
+        const roleOptionsHtml = baseRoles.map(r =>
+          `<option value="${r}" ${curRole === r ? "selected" : ""}>${r}</option>`
+        ).join("");
+
         tr.innerHTML = `
-       <td style="padding:8px; border-bottom:1px solid #e2e8f0; font-weight:bold;">${u.name} ${(u.role && u.role !== "일반") ? `<span style="color:#2563eb; font-size:12px;">(${u.role})</span>` : ""}</td>
-
-          <td style="padding:8px; border-bottom:1px solid #e2e8f0;">
-            <input type="text" id="pw_${idx}" value="${u.pin}" style="width:85px; padding:4px; text-align:center; border:1px solid #94a3b8; border-radius:4px;">
+          <td style="padding:8px 4px; border-bottom:1px solid #e2e8f0; text-align:center; vertical-align:middle;">
+            <div style="font-weight:bold; font-size:13px; color:#1e293b; margin-bottom:4px;">
+              ${u.name} ${isSelf ? '<span style="color:#059669; font-size:11px;">(나)</span>' : ''}
+            </div>
+            <select id="role_${idx}" onchange="updateUserRole(${idx}, this.value)" ${isSelf ? "disabled" : ""}
+              style="width:100%; max-width:105px; padding:4px 2px; border:1px solid #cbd5e1; border-radius:4px; font-size:11px; text-align:center; text-align-last:center; background:${curRole !== '일반' ? '#eff6ff' : '#f8fafc'}; color:${curRole !== '일반' ? '#1d4ed8' : '#475569'}; font-weight:bold;">
+              ${roleOptionsHtml}
+            </select>
           </td>
-          <td style="padding:8px; border-bottom:1px solid #e2e8f0;">
-            <button type="button" onclick="updateUserPw(${idx})" style="background:#2563eb; color:#fff; border:none; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer;">변경</button>
-           <button type="button" onclick="deleteUserAccount(${idx})" style="background:#ef4444; color:#fff; border:none; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer;">삭제</button>
-
+          <td style="padding:8px 4px; border-bottom:1px solid #e2e8f0; text-align:center; vertical-align:middle;">
+            <input type="text" id="pw_${idx}" value="${u.pin}" style="width:100%; max-width:64px; box-sizing:border-box; padding:5px 2px; text-align:center; border:1px solid #94a3b8; border-radius:4px; font-size:13px;">
+          </td>
+          <td style="padding:8px 4px; border-bottom:1px solid #e2e8f0; text-align:center; vertical-align:middle; white-space:nowrap;">
+            <button type="button" onclick="updateUserPw(${idx})" style="background:#2563eb; color:#fff; border:none; padding:5px 6px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">비번</button>
+            <button type="button" onclick="deleteUserAccount(${idx})" style="background:#ef4444; color:#fff; border:none; padding:5px 6px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">삭제</button>
           </td>
         `;
         tbody.appendChild(tr);
       });
     }
 
-    function addUserAccount() {
-      const nameInp = document.getElementById("newUserName");
-      const pwInp = document.getElementById("newUserPw");
-      const name = nameInp.value.trim();
-      const pin = pwInp.value.trim();
+    function updateUserRole(idx, newRole) {
+      const target = USERS[idx];
+      if (!target) return;
 
-      if (!name || !pin) return alert("이름과 비밀번호를 모두 입력해 주세요.");
-      if (USERS.some(u => u.name === name)) return alert("이미 등록된 이름입니다.");
+      if (currentUser && target.name === currentUser.name) {
+        alert("현재 로그인 중인 본인의 권한은 변경할 수 없습니다.");
+        renderUserList();
+        return;
+      }
 
-      USERS.push({ name: name, pin: pin, role: "일반" });
+      if (isAdminUser(target) && newRole === "일반" && USERS.filter(u => isAdminUser(u)).length <= 1) {
+        alert("최소 1명의 관리자는 유지되어야 하므로 마지막 관리자의 권한을 해제할 수 없습니다.");
+        renderUserList();
+        return;
+      }
+
+      USERS[idx].role = newRole;
       saveUsers();
-      nameInp.value = "";
-      pwInp.value = "";
       renderUserList();
+      alert(target.name + "님의 권한이 [" + newRole + "]로 변경되었습니다.");
     }
 
-    function updateUserPw(idx) {
-      const newPin = document.getElementById("pw_" + idx).value.trim();
-      if (!newPin) return alert("비밀번호를 입력해 주세요.");
-      USERS[idx].pin = newPin;
-      saveUsers();
-      alert(USERS[idx].name + "님의 비밀번호가 변경되었습니다.");
-    }
 
       function deleteUserAccount(idx) {
     const target = USERS[idx];
