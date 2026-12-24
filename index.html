@@ -2348,19 +2348,18 @@ function toggleUserRole(idx) {
     // 공식 게시판 데이터 로드/저장
     let BOARD_POSTS = JSON.parse(localStorage.getItem("ZONE_BOARD_POSTS") || "[]");
 
-   function saveBoardPosts() {
-   localStorage.setItem("ZONE_BOARD_POSTS", JSON.stringify(BOARD_POSTS));
-   if (db) db.ref("dkcard/boardPosts").set(BOARD_POSTS);
- }
-
- if (db) db.ref("dkcard/boardPosts").on("value", function(snapshot) {
-   const val = snapshot.val();
-   if (val && Array.isArray(val)) {
-     BOARD_POSTS = val;
-     localStorage.setItem("ZONE_BOARD_POSTS", JSON.stringify(BOARD_POSTS));
-     if (typeof renderBoardPosts === "function") renderBoardPosts();
+     function saveBoardPosts() {
+     try {
+       localStorage.setItem("ZONE_BOARD_POSTS", JSON.stringify(BOARD_POSTS));
+     } catch (e) {
+       console.warn("게시판 로컬 저장소 용량 초과(Firebase로 동기화됨):", e);
+     }
+     if (db) {
+       db.ref("dkcard/boardPosts").set(BOARD_POSTS).catch(function(err) {
+         alert("서버 저장 중 오류가 발생했습니다: " + err.message);
+       });
+     }
    }
- });
 
 
     // 공식 게시판 열기 (권한에 따라 글쓰기 창 & 장로 전용 섹션 자동 제어)
@@ -2426,7 +2425,42 @@ function toggleUserRole(idx) {
     }
 
     // 게시글 등록 ('관리자+장로' 전용)
-    function addBoardPost() {
+    // 이미지 자동 압축 헬퍼 함수 (휴대폰 고화질 사진 용량 축소)
+    function compressBoardImageSrc(src, maxWidth, quality) {
+      return new Promise(function(resolve) {
+        if (!src || !src.startsWith("data:image")) {
+          resolve(src);
+          return;
+        }
+        const img = new Image();
+        img.onload = function() {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxWidth) {
+            h = Math.round((h * maxWidth) / w);
+            w = maxWidth;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          try {
+            const compressed = canvas.toDataURL("image/jpeg", quality);
+            resolve(compressed.length < src.length ? compressed : src);
+          } catch (e) {
+            resolve(src);
+          }
+        };
+        img.onerror = function() {
+          resolve(src);
+        };
+        img.src = src;
+      });
+    }
+
+    // 게시글 등록 ('관리자+장로' 전용 - 휴대폰 고화질 이미지 자동 압축 포함)
+    async function addBoardPost() {
       if (!canWriteElderBoard(currentUser)) {
         alert("게시글 작성 권한이 없습니다. (관리자+장로 전용)");
         return;
@@ -2437,14 +2471,25 @@ function toggleUserRole(idx) {
       const contentInp = document.getElementById("boardContentInput");
 
       const title = titleInp.value.trim();
-      const htmlContent = contentInp.innerHTML.trim();
-      const hasImage = contentInp.querySelector("img") !== null;
+      const imgs = Array.from(contentInp.querySelectorAll("img"));
+      const hasImage = imgs.length > 0;
       const textOnly = contentInp.innerText.trim();
 
       if (!title || (!textOnly && !hasImage)) {
         alert("제목과 내용(또는 이미지)을 모두 입력해 주세요.");
         return;
       }
+
+      // 본문 내 이미지가 있으면 가로 최대 1000px, 화질 72%로 자동 압축
+      for (let i = 0; i < imgs.length; i++) {
+        const currentSrc = imgs[i].getAttribute("src");
+        if (currentSrc && currentSrc.startsWith("data:image")) {
+          const smallSrc = await compressBoardImageSrc(currentSrc, 1000, 0.72);
+          imgs[i].setAttribute("src", smallSrc);
+        }
+      }
+
+      const htmlContent = contentInp.innerHTML.trim();
 
       const now = new Date();
       const dateStr = now.getFullYear() + "-" +
