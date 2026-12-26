@@ -405,14 +405,114 @@ function openZoneMap(zoneId) {
     };
 
 
-    let db = null;
+       let db = null;
+
+    // ★ 구역 ID로 현재 ZONES_DATA 내 인덱스 조회
+    function getZoneIndexById(zoneId) {
+      return ZONES_DATA.findIndex(function(item) {
+        return String(item.id) === String(zoneId);
+      });
+    }
+
+    // ★ 특정 구역/세대의 바뀐 필드만 핀셋 수정 (동시 접속 시 메모·상태 덮어쓰기 원천 차단)
+    function updateSingleHouseInFirebase(zoneId, houseId, housePatch, zonePatch) {
+      window.ZONES_DATA = ZONES_DATA;
+      try {
+        localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+      } catch (e) {}
+
+      if (!db) return;
+
+      const zIdx = getZoneIndexById(zoneId);
+      if (zIdx < 0) return;
+
+      const updates = {};
+      if (houseId !== null && houseId !== undefined && housePatch) {
+        const z = ZONES_DATA[zIdx];
+        const hIdx = (z.houses || []).findIndex(function(item) {
+          return String(item.id) === String(houseId);
+        });
+        if (hIdx >= 0) {
+          Object.keys(housePatch).forEach(function(k) {
+            updates["dkcard/zones/" + zIdx + "/houses/" + hIdx + "/" + k] = housePatch[k];
+          });
+        }
+      }
+
+      if (zonePatch) {
+        Object.keys(zonePatch).forEach(function(k) {
+          updates["dkcard/zones/" + zIdx + "/" + k] = zonePatch[k];
+        });
+      }
+
+      if (Object.keys(updates).length > 0) {
+        db.ref().update(updates).catch(function(err) {
+          console.error("개별 필드 업데이트 오류:", err);
+        });
+      }
+    }
+
+    // ★ 구역 추가·삭제·배정 등 목록 단위 변경 시 서버 최신 데이터를 먼저 읽어 병합하는 트랜잭션 저장
+    function saveZonesTransaction(mutatorFn, onDone) {
+      if (!db) {
+        if (typeof mutatorFn === "function") {
+          ZONES_DATA = mutatorFn(ZONES_DATA) || ZONES_DATA;
+        }
+        window.ZONES_DATA = ZONES_DATA;
+        try {
+          localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+        } catch (e) {}
+        if (typeof onDone === "function") onDone(true);
+        return;
+      }
+
+      db.ref("dkcard/zones").transaction(function(currentVal) {
+        let serverList = [];
+        if (Array.isArray(currentVal)) {
+          serverList = currentVal.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        } else if (currentVal === "__EMPTY__") {
+          serverList = [];
+        } else if (Array.isArray(ZONES_DATA)) {
+          serverList = ZONES_DATA.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        }
+
+        const nextList = (typeof mutatorFn === "function") ? mutatorFn(serverList) : serverList;
+        return (nextList && nextList.length > 0) ? nextList : "__EMPTY__";
+      }, function(error, committed, snapshot) {
+        if (error) {
+          console.error("트랜잭션 저장 실패:", error);
+          alert("동시 접속 처리 중 일시적 지연이 발생했습니다. 다시 한 번 눌러주세요.");
+          if (typeof onDone === "function") onDone(false);
+          return;
+        }
+
+        const val = snapshot ? snapshot.val() : null;
+        if (val === "__EMPTY__") {
+          ZONES_DATA = [];
+        } else if (Array.isArray(val)) {
+          ZONES_DATA = val.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        }
+        window.ZONES_DATA = ZONES_DATA;
+        try {
+          localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+        } catch (e) {}
+
+        if (typeof onDone === "function") onDone(committed);
+      });
+    }
 
     function saveUsers() {
       localStorage.setItem("zoneCardUsers_v1", JSON.stringify(USERS));
       if (db) db.ref("dkcard/users").set(USERS);
     }
 
-     function saveZones() {
+    function saveZones() {
       const targetList = Array.isArray(ZONES_DATA) ? ZONES_DATA : (window.ZONES_DATA || []);
       window.ZONES_DATA = targetList;
       try {
@@ -435,21 +535,22 @@ function openZoneMap(zoneId) {
       }
       db = firebase.database();
 
-      if (db) db.ref("dkcard/users").on("value", function(snapshot) {
+      db.ref("dkcard/users").on("value", function(snapshot) {
         const val = snapshot.val();
         if (val && Array.isArray(val) && val.length > 0) {
           USERS = val;
           localStorage.setItem("zoneCardUsers_v1", JSON.stringify(USERS));
           if (typeof renderUserList === "function") renderUserList();
         } else if (USERS && USERS.length > 0) {
-          if (db) db.ref("dkcard/users").set(USERS);
+          db.ref("dkcard/users").set(USERS);
         }
       });
 
-      if (db) db.ref("dkcard/zones").on("value", function(snapshot) {
+      db.ref("dkcard/zones").on("value", function(snapshot) {
         const val = snapshot.val();
         if (val === "__EMPTY__") {
           ZONES_DATA = [];
+          window.ZONES_DATA = ZONES_DATA;
           localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
           if (typeof renderAdminPanel === "function") renderAdminPanel();
           if (typeof renderLobby === "function") renderLobby();
@@ -458,16 +559,19 @@ function openZoneMap(zoneId) {
           ZONES_DATA = val.map(function(z) {
             return Object.assign({ members: [], houses: [] }, z);
           });
-          localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+          window.ZONES_DATA = ZONES_DATA;
+          try {
+            localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+          } catch (e) {}
           if (typeof renderAdminPanel === "function") renderAdminPanel();
           if (typeof renderLobby === "function") renderLobby();
           if (typeof renderActiveZone === "function") renderActiveZone();
         } else if (ZONES_DATA && ZONES_DATA.length > 0) {
-          if (db) db.ref("dkcard/zones").set(ZONES_DATA);
+          db.ref("dkcard/zones").set(ZONES_DATA);
         }
       });
 
-      if (db) db.ref("dkcard/weeklyLeaders").on("value", function(snapshot) {
+      db.ref("dkcard/weeklyLeaders").on("value", function(snapshot) {
         const val = snapshot.val();
         if (val) {
           WEEKLY_LEADERS = val;
@@ -478,7 +582,7 @@ function openZoneMap(zoneId) {
         }
       });
 
-      if (db) db.ref("dkcard/boardPosts").on("value", function(snapshot) {
+      db.ref("dkcard/boardPosts").on("value", function(snapshot) {
         const val = snapshot.val();
         if (val && Array.isArray(val)) {
           BOARD_POSTS = val;
@@ -495,6 +599,8 @@ function openZoneMap(zoneId) {
         startFirebaseSync();
       }
     }, 50);
+
+
 
     if (db) db.ref("dkcard/zones").on("value", function(snapshot) {
       const val = snapshot.val();
@@ -1471,56 +1577,64 @@ function getLeaderNamesByDate(dateStr) {
       confirmDateAssign();
     }
 
-    function confirmDateAssign() {
-     const z = ZONES_DATA.find(function(item) { return item.id === modalTargetZoneId; });
+       function confirmDateAssign() {
+      const targetId = modalTargetZoneId;
+      const z = ZONES_DATA.find(function(item) { return item.id === targetId; });
       if (z && z.personalAssignee) {
         alert("👤 현재 [" + z.personalAssignee + "]님에게 개인 배정된 구역입니다.\n먼저 [회수] 버튼을 눌러 해제한 뒤 날짜를 배정해 주세요.");
         closeDateModal();
         return;
-  }  
+      }
       const dateInp = document.getElementById("modalDateInput");
       const newDate = dateInp ? dateInp.value : "";
 
       if (z && newDate) {
-        if (!z.firstDate && z.assignedDate) z.firstDate = z.assignedDate;
-
-        if (!z.firstDate) {
-          z.firstDate = newDate;
-          z.assignedDate = newDate;
-        } else if (z.firstDate === newDate) {
-          z.firstDate = newDate;
-          z.assignedDate = newDate;
-        } else {
-          if (confirm("현재 1차 배정일(" + z.firstDate + ")이 등록되어 있습니다.\n\n[확인] 누르면 -> '2차 배정일(" + newDate + ")'로 추가 등록\n[취소] 누르면 -> '1차 배정일'을 " + newDate + "로 변경")) {
-            z.secondDate = newDate;
-            z.assignedDate = z.firstDate;
-          } else {
-            z.firstDate = newDate;
-            z.assignedDate = newDate;
-          }
+        let isSecond = false;
+        const currFirst = z.firstDate || z.assignedDate || "";
+        if (currFirst && currFirst !== newDate) {
+          isSecond = confirm("현재 1차 배정일(" + currFirst + ")이 등록되어 있습니다.\n\n[확인] 누르면 -> '2차 배정일(" + newDate + ")'로 추가 등록\n[취소] 누르면 -> '1차 배정일'을 " + newDate + "로 변경");
         }
 
-        z.personalAssignee = "";
-        z.personalAssignedDate = "";
-
-        const l1 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(z.firstDate) : "";
-        const l2 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(z.secondDate) : "";
-        z.firstLeader = l1;
-        z.secondLeader = l2;
-        z.assignedLeader = (l1 && l2) ? ("1차:" + l1 + " / 2차:" + l2) : (l1 || l2 || "");
-
         closeDateModal();
-        saveZones();
-        if (typeof renderAdminPanel === "function") renderAdminPanel();
-        if (typeof renderLobby === "function") renderLobby();
-        if (typeof renderActiveZone === "function") renderActiveZone();
+        saveZonesTransaction(function(serverList) {
+          const target = serverList.find(function(item) { return String(item.id) === String(targetId); });
+          if (!target) return serverList;
+
+          if (!target.firstDate && target.assignedDate) target.firstDate = target.assignedDate;
+          if (!target.firstDate || target.firstDate === newDate) {
+            target.firstDate = newDate;
+            target.assignedDate = newDate;
+          } else if (isSecond) {
+            target.secondDate = newDate;
+            target.assignedDate = target.firstDate;
+          } else {
+            target.firstDate = newDate;
+            target.assignedDate = newDate;
+          }
+
+          target.personalAssignee = "";
+          target.personalAssignedDate = "";
+
+          const l1 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(target.firstDate) : "";
+          const l2 = (typeof getLeaderNamesByDate === "function") ? getLeaderNamesByDate(target.secondDate) : "";
+          target.firstLeader = l1;
+          target.secondLeader = l2;
+          target.assignedLeader = (l1 && l2) ? ("1차:" + l1 + " / 2차:" + l2) : (l1 || l2 || "");
+          return serverList;
+        }, function(ok) {
+          if (!ok) return;
+          if (typeof renderAdminPanel === "function") renderAdminPanel();
+          if (typeof renderLobby === "function") renderLobby();
+          if (typeof renderActiveZone === "function") renderActiveZone();
+        });
       } else {
         closeDateModal();
       }
     }
 
     function confirmPersonalAssign() {
-      const z = ZONES_DATA.find(function(item) { return item.id === modalTargetZoneId; });
+      const targetId = modalTargetZoneId;
+      const z = ZONES_DATA.find(function(item) { return item.id === targetId; });
       const userSel = document.getElementById("modalPersonalUserSelect");
       const targetName = userSel ? userSel.value.trim() : "";
 
@@ -1533,30 +1647,27 @@ function getLeaderNamesByDate(dateStr) {
         return;
       }
 
-      z.personalAssignee = targetName;
-      z.personalAssignedDate = getTodayString();
-      z.assignedDate = "";
-      z.firstDate = "";
-      z.secondDate = "";
-      z.members = [];
-
       closeDateModal();
-      saveZones();
-      if (typeof renderAdminPanel === "function") renderAdminPanel();
-      if (typeof renderLobby === "function") renderLobby();
-      if (typeof renderActiveZone === "function") renderActiveZone();
-
-      alert("'" + z.name + "' 구역이 [" + targetName + "]님에게 개인 구역으로 배정되었습니다.");
+      saveZonesTransaction(function(serverList) {
+        const target = serverList.find(function(item) { return String(item.id) === String(targetId); });
+        if (!target) return serverList;
+        target.personalAssignee = targetName;
+        target.personalAssignedDate = getTodayString();
+        target.assignedDate = "";
+        target.firstDate = "";
+        target.secondDate = "";
+        target.members = [];
+        return serverList;
+      }, function(ok) {
+        if (!ok) return;
+        if (typeof renderAdminPanel === "function") renderAdminPanel();
+        if (typeof renderLobby === "function") renderLobby();
+        if (typeof renderActiveZone === "function") renderActiveZone();
+        alert("'" + z.name + "' 구역이 [" + targetName + "]님에게 개인 구역으로 배정되었습니다.");
+      });
     }
 
-
-
-
-
-      function confirmCalendarAssign() { confirmDateAssign(); }
-    function closeCalendarModal() { closeDateModal(); }
-
-        function revokeZoneDate(zoneId) {
+    function revokeZoneDate(zoneId) {
       const z = ZONES_DATA.find(item => item.id === zoneId);
       if (!z) return;
       const msg = z.personalAssignee
@@ -1564,19 +1675,25 @@ function getLeaderNamesByDate(dateStr) {
         : ("'" + z.name + "' 구역의 날짜 배정을 회수할까요?");
       if (!confirm(msg)) return;
 
-      z.assignedDate = "";
-      z.firstDate = "";
-      z.secondDate = "";
-      z.personalAssignee = "";
-      z.personalAssignedDate = "";
-      z.members = [];
-      if (selectedZoneId === zoneId) selectedZoneId = null;
-
-      saveZones();
-      renderAdminPanel();
-      renderLobby();
-      renderActiveZone();
+      saveZonesTransaction(function(serverList) {
+        const target = serverList.find(function(item) { return String(item.id) === String(zoneId); });
+        if (!target) return serverList;
+        target.assignedDate = "";
+        target.firstDate = "";
+        target.secondDate = "";
+        target.personalAssignee = "";
+        target.personalAssignedDate = "";
+        target.members = [];
+        return serverList;
+      }, function(ok) {
+        if (!ok) return;
+        if (selectedZoneId === zoneId) selectedZoneId = null;
+        renderAdminPanel();
+        renderLobby();
+        renderActiveZone();
+      });
     }
+
 
 
     function kickMember(zoneId, memberName) {
@@ -1693,7 +1810,7 @@ function getLeaderNamesByDate(dateStr) {
       renderLobby();
       renderActiveZone();
     }
-        function toggleJoinZone(zoneId) {
+          function toggleJoinZone(zoneId) {
       const me = currentUser || window.currentUser;
       if (!me) return alert("로그인 정보가 확인되지 않았습니다. 다시 로그인해 주세요.");
       const z = ZONES_DATA.find(item => String(item.id) === String(zoneId));
@@ -1709,96 +1826,16 @@ function getLeaderNamesByDate(dateStr) {
         z.members.push(me.name);
         selectedZoneId = zoneId;
       }
-      saveZones();
+      updateSingleHouseInFirebase(z.id, null, null, { members: z.members });
       renderLobby();
       renderActiveZone();
     }
 
-var currentUser = window.currentUser || null;
-
-          function renderActiveZone() {
-      const sec = document.getElementById("activeZoneSection");
-      if (!sec) return;
-      const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
-
-      const lobbyList = document.getElementById("lobbyList");
-      const lobbyTitle = lobbyList ? lobbyList.previousElementSibling : null;
-
-      if (!z) {
-        // 구역에서 나왔을 때: 구역 체크 화면만 숨기고 로비 목록만 다시 표시 (로그인/관리자 창 건드리지 않음)
-        sec.style.display = "none";
-        if (lobbyList) lobbyList.style.display = "";
-        if (lobbyTitle) lobbyTitle.style.display = "";
-        return;
-      }
-
-      // 구역에 들어갔을 때: 로비 목록만 숨기고 구역 체크 화면만 단독 표시
-      if (lobbyList) lobbyList.style.display = "none";
-      if (lobbyTitle) lobbyTitle.style.display = "none";
-      sec.style.display = "block";
-
-      const prog = getZoneProgress(z);
-
-      const titleEl = document.getElementById("currentZoneTitle") || document.getElementById("activeZoneTitle") || sec.querySelector(".zone-title");
-      if (titleEl) titleEl.innerText = z.name;
-
-      const progEl = document.getElementById("progressText") || document.getElementById("activeZoneProgress") || sec.querySelector(".progress-text");
-      if (progEl) progEl.innerText = prog.percent + "% (" + prog.done + "/" + prog.total + ")";
-
-      const barFill = document.getElementById("progressBar");
-      if (barFill) {
-        barFill.style.width = prog.percent + "%";
-        barFill.style.backgroundColor = (prog.percent === 100) ? "#16a34a" : "#3b82f6";
-      }
-
-      const memBar = document.getElementById("teamMembersBar") || document.getElementById("activeTeamMembers") || sec.querySelector(".team-members-bar");
-      if (memBar) {
-        memBar.innerHTML = z.members.map(function(m) {
-          return '<span style="background:#e0e7ff; color:#3730a3; padding:3px 8px; border-radius:12px; font-size:12px; font-weight:600;">👤 ' + m + '</span>';
-        }).join("");
-      }
-
-      const houseList = document.getElementById("houseList");
-      if (!houseList) return;
-      houseList.innerHTML = "";
-
-      z.houses.forEach(function(h) {
-        const item = document.createElement("div");
-        item.style.cssText = "background:#fff; margin:10px 20px; padding:14px; border-radius:12px; box-shadow:0 2px 6px rgba(0,0,0,0.04);";
-
-        const statuses = ["미방문", "만남", "부재", "방문금지"];
-        const colors = { "미방문": "#f1f5f9", "만남": "#dcfce7", "부재": "#fef9c3", "방문금지": "#fee2e2" };
-        const textColors = { "미방문": "#475569", "만남": "#166534", "부재": "#854d0e", "방문금지": "#991b1b" };
-
-        const btns = statuses.map(function(st) {
-          const active = (h.status === st);
-          const bg = active ? colors[st] : "#f8fafc";
-          const col = active ? textColors[st] : "#94a3b8";
-          const border = active ? "2px solid " + textColors[st] : "1px solid #e2e8f0";
-          return '<button type="button" onclick="setHouseStatus(' + h.id + ', \'' + st + '\')" style="flex:1; padding:8px 4px; border-radius:8px; border:' + border + '; background:' + bg + '; color:' + col + '; font-size:12px; font-weight:700; cursor:pointer;">' + st + '</button>';
-        }).join("");
-
-        const memoHtml = h.memo ? '<div style="font-size:12px; color:#b45309; background:#fffbeb; padding:6px 8px; border-radius:6px; margin-bottom:8px;">📝 ' + h.memo + '</div>' : '';
-        const userHtml = h.updatedBy ? '<div style="font-size:11px; color:#64748b; margin-bottom:8px;">최근 체크: ' + h.updatedBy + '</div>' : '';
-
-        item.innerHTML = '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:15px;">' + h.address + '</strong><button type="button" onclick="openMemoModal(' + h.id + ')" style="background:#eff6ff; color:#2563eb; border:none; padding:4px 8px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">✏️ 메모</button></div>' + memoHtml + userHtml + '<div style="display:flex; gap:6px;">' + btns + '</div>';
-        houseList.appendChild(item);
-      });
-
-      // ★ 가장 아랫줄 [구역 나가기] 버튼
-      const bottomExitWrap = document.createElement("div");
-      bottomExitWrap.style.cssText = "margin:20px 20px 36px 20px;";
-      bottomExitWrap.innerHTML = '<button type="button" onclick="exitActiveZoneScreen()" style="width:100%; padding:14px; background:#475569; color:#fff; border:none; border-radius:12px; font-size:15px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.1);">← 구역 나가기</button>';
-      houseList.appendChild(bottomExitWrap);
-    }
-
-
-    // ★ 상단/하단 [나가기] 공통 실행 함수 (화면 전환 복귀)
-      function exitActiveZoneScreen() {
+    function exitActiveZoneScreen() {
       const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
       if (z && Array.isArray(z.members) && currentUser && currentUser.name) {
         z.members = z.members.filter(m => m !== currentUser.name);
-        saveZones();
+        updateSingleHouseInFirebase(z.id, null, null, { members: z.members });
       }
       selectedZoneId = null;
       renderActiveZone();
@@ -1810,21 +1847,127 @@ var currentUser = window.currentUser || null;
     }
 
 
+       // ★ [동시성 보호 헬퍼] 특정 구역/세대의 바뀐 필드만 핀셋 수정
+    function updateSingleHouseInFirebase(zoneId, houseId, housePatch, zonePatch) {
+      window.ZONES_DATA = ZONES_DATA;
+      try {
+        localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+      } catch (e) {}
 
-      function setHouseStatus(houseId, newStatus) {
+      if (typeof db === "undefined" || !db) return;
+
+      db.ref("dkcard/zones").once("value").then(function(snap) {
+        const list = snap.val();
+        if (!Array.isArray(list)) return;
+
+        const realZIdx = list.findIndex(function(item) {
+          return item && String(item.id) === String(zoneId);
+        });
+        if (realZIdx < 0) return;
+
+        const updates = {};
+        if (houseId !== null && houseId !== undefined && housePatch) {
+          const realHIdx = (list[realZIdx].houses || []).findIndex(function(item) {
+            return item && String(item.id) === String(houseId);
+          });
+          if (realHIdx >= 0) {
+            Object.keys(housePatch).forEach(function(k) {
+              updates["dkcard/zones/" + realZIdx + "/houses/" + realHIdx + "/" + k] = housePatch[k];
+            });
+          }
+        }
+
+        if (zonePatch) {
+          Object.keys(zonePatch).forEach(function(k) {
+            updates["dkcard/zones/" + realZIdx + "/" + k] = zonePatch[k];
+          });
+        }
+
+        if (Object.keys(updates).length > 0) {
+          db.ref().update(updates).catch(function(err) {
+            console.error("개별 필드 업데이트 오류:", err);
+          });
+        }
+      });
+    }
+
+    // ★ [동시성 보호 헬퍼] 구역 추가/수정/삭제 시 서버 최신 목록을 먼저 읽고 합치는 트랜잭션
+    function saveZonesTransaction(mutatorFn, onDone) {
+      if (typeof db === "undefined" || !db) {
+        if (typeof mutatorFn === "function") {
+          ZONES_DATA = mutatorFn(ZONES_DATA) || ZONES_DATA;
+        }
+        window.ZONES_DATA = ZONES_DATA;
+        try {
+          localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+        } catch (e) {}
+        if (typeof onDone === "function") onDone(true);
+        return;
+      }
+
+      db.ref("dkcard/zones").transaction(function(currentVal) {
+        let serverList = [];
+        if (Array.isArray(currentVal)) {
+          serverList = currentVal.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        } else if (currentVal === "__EMPTY__") {
+          serverList = [];
+        } else if (Array.isArray(ZONES_DATA)) {
+          serverList = ZONES_DATA.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        }
+
+        const nextList = (typeof mutatorFn === "function") ? mutatorFn(serverList) : serverList;
+        return (nextList && nextList.length > 0) ? nextList : "__EMPTY__";
+      }, function(error, committed, snapshot) {
+        if (error) {
+          console.error("트랜잭션 저장 실패:", error);
+          alert("동시 접속 처리 중 일시적 지연이 발생했습니다. 다시 한 번 눌러주세요.");
+          if (typeof onDone === "function") onDone(false);
+          return;
+        }
+
+        const val = snapshot ? snapshot.val() : null;
+        if (val === "__EMPTY__") {
+          ZONES_DATA = [];
+        } else if (Array.isArray(val)) {
+          ZONES_DATA = val.map(function(z) {
+            return Object.assign({ members: [], houses: [] }, z);
+          });
+        }
+        window.ZONES_DATA = ZONES_DATA;
+        try {
+          localStorage.setItem("zonePctApp_v1", JSON.stringify(ZONES_DATA));
+        } catch (e) {}
+
+        if (typeof onDone === "function") onDone(committed);
+      });
+    }
+
+    function setHouseStatus(houseId, newStatus) {
       const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
-if (!z) return;
-const h = z.houses.find(item => String(item.id) === String(houseId));
+      if (!z) return;
+      const h = z.houses.find(item => String(item.id) === String(houseId));
       if (!h) return;
 
       const now = new Date();
       const timeStr = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+      const userName = (currentUser && currentUser.name) ? currentUser.name : "";
+      const lastChecked = userName + " (" + timeStr + ")";
 
       h.status = newStatus;
-      h.updatedBy = currentUser.name;
-      z.lastCheckedBy = currentUser.name + " (" + timeStr + ")";
+      h.updatedBy = userName;
+      z.lastCheckedBy = lastChecked;
 
-      saveZones();
+      updateSingleHouseInFirebase(
+        z.id,
+        h.id,
+        { status: newStatus, updatedBy: userName },
+        { lastCheckedBy: lastChecked }
+      );
+
       renderAdminPanel();
       renderLobby();
       renderActiveZone();
@@ -1833,8 +1976,8 @@ const h = z.houses.find(item => String(item.id) === String(houseId));
     function openMemoModal(houseId) {
       memoTargetHouseId = houseId;
       const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
-if (!z) return;
-const h = z.houses.find(item => String(item.id) === String(houseId));
+      if (!z) return;
+      const h = z.houses.find(item => String(item.id) === String(houseId));
       if (!h) return;
       document.getElementById("memoModalAddress").innerText = h.address;
       document.getElementById("memoModalInput").value = h.memo || "";
@@ -1847,12 +1990,15 @@ const h = z.houses.find(item => String(item.id) === String(houseId));
     }
 
     function confirmMemoSave() {
-     const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
-if (z) {
-  const h = z.houses.find(item => String(item.id) === String(memoTargetHouseId));
+      const z = ZONES_DATA.find(item => String(item.id) === String(selectedZoneId));
+      if (z) {
+        const h = z.houses.find(item => String(item.id) === String(memoTargetHouseId));
         if (h) {
-          h.memo = document.getElementById("memoModalInput").value.trim();
-          saveZones();
+          const newMemo = document.getElementById("memoModalInput").value.trim();
+          h.memo = newMemo;
+
+          updateSingleHouseInFirebase(z.id, h.id, { memo: newMemo }, null);
+
           renderActiveZone();
         }
       }
@@ -1901,7 +2047,7 @@ if (z) {
       textarea.value = existing ? (existing + "\n" + lines.join("\n")) : lines.join("\n");
     }
 
-   function saveNewZoneDirect() {
+    function saveNewZoneDirect() {
       const catEl = document.getElementById("czCategory");
       const zCategory = catEl ? catEl.value : "일반구역";
       const zNum = document.getElementById("czNum").value.trim();
@@ -1914,7 +2060,7 @@ if (z) {
       if (rawLines.length === 0) return alert("최소 1개 이상의 세대(주소)를 입력해 주세요.");
 
       const displayTitle = zNum ? ("[" + zNum + "] " + zName) : zName;
-      let idCounter = Date.now();
+      let idCounter = Date.now() + Math.floor(Math.random() * 10000);
 
       const houses = rawLines.map(function(addr) {
         return {
@@ -1928,36 +2074,43 @@ if (z) {
         };
       });
 
-      const existingZone = ZONES_DATA.find(function(z) { return z.name === displayTitle; });
-      if (existingZone) {
-        if (!confirm("이미 '" + displayTitle + "' 구역이 있습니다. 기존 구역 카드에 " + houses.length + "개 세대를 추가할까요?")) return;
-        existingZone.category = zCategory;
-        existingZone.houses = existingZone.houses.concat(houses);
-      } else {
-        ZONES_DATA.push({
-          id: "zone-" + (idCounter++),
-          category: zCategory,
-          zoneNum: zNum,
-          rawZoneName: zName,
-          name: displayTitle,
-          address: zAddr, 
-          assignedDate: "",
-          members: [],
-          houses: houses
-        });
+      const hasDuplicate = ZONES_DATA.some(function(z) { return z.name === displayTitle; });
+      if (hasDuplicate && !confirm("이미 '" + displayTitle + "' 구역이 있습니다. 기존 구역 카드에 " + houses.length + "개 세대를 추가할까요?")) {
+        return;
       }
 
-      saveZones();
-      renderAdminPanel();
-      renderLobby();
-      renderActiveZone();
-      closeCreateZoneModal();
-      alert("[" + zCategory + "] '" + displayTitle + "' 구역(" + houses.length + "세대)이 등록되었습니다!");
+      saveZonesTransaction(function(serverList) {
+        const existingZone = serverList.find(function(z) { return z.name === displayTitle; });
+        if (existingZone) {
+          existingZone.category = zCategory;
+          existingZone.houses = (existingZone.houses || []).concat(houses);
+        } else {
+          serverList.push({
+            id: "zone-" + (idCounter++),
+            category: zCategory,
+            zoneNum: zNum,
+            rawZoneName: zName,
+            name: displayTitle,
+            address: zAddr,
+            assignedDate: "",
+            members: [],
+            houses: houses
+          });
+        }
+        return serverList;
+      }, function(ok) {
+        if (!ok) return;
+        renderAdminPanel();
+        renderLobby();
+        renderActiveZone();
+        closeCreateZoneModal();
+        alert("[" + zCategory + "] '" + displayTitle + "' 구역(" + houses.length + "세대)이 등록되었습니다!");
+      });
     }
 
     let editTargetZoneId = null;
 
-     function toggleHoldReasonBox() {
+    function toggleHoldReasonBox() {
       const ezCat = document.getElementById("ezCategory");
       const wrap = document.getElementById("ezHoldReasonWrap");
       if (ezCat && wrap) {
@@ -1990,80 +2143,92 @@ if (z) {
     }
 
     function saveEditedZone() {
-      const z = ZONES_DATA.find(function(item) { return item.id === editTargetZoneId; });
+      const targetId = editTargetZoneId;
+      const z = ZONES_DATA.find(function(item) { return item.id === targetId; });
       if (!z) return;
       const newNum = document.getElementById("ezNum").value.trim();
       const newName = document.getElementById("ezName").value.trim();
+      const newAddr = document.getElementById("ezAddress").value.trim();
       const rawLines = document.getElementById("ezHouseList").value.split(/\r?\n/).map(function(s) { return s.trim(); }).filter(function(s) { return s !== ""; });
 
       if (!newName) return alert("구역명을 입력해 주세요.");
       if (rawLines.length === 0) return alert("최소 1개 이상의 세대(주소)가 있어야 합니다. 구역 자체를 지우려면 상단의 [🗑️ 이 구역 삭제]를 눌러주세요.");
 
       const ezCat = document.getElementById("ezCategory");
-      if (ezCat) z.category = ezCat.value;
+      const newCat = ezCat ? ezCat.value : getZoneCategory(z);
+      const ezHold = document.getElementById("ezHoldReason");
+      const holdReasonVal = ezHold ? ezHold.value.trim() : "";
 
-          const ezHold = document.getElementById("ezHoldReason");
-      if (z.category === "보류") {
-        z.holdReason = ezHold ? ezHold.value.trim() : "";
-        if (!z.holdDate) z.holdDate = getTodayString();
-        z.assignedDate = "";
-        z.firstDate = "";
-        z.secondDate = "";
-        z.members = [];
-      } else {
-        z.holdReason = "";
-        z.holdDate = "";
-      }
+      saveZonesTransaction(function(serverList) {
+        const target = serverList.find(function(item) { return String(item.id) === String(targetId); });
+        if (!target) return serverList;
 
-
-      z.zoneNum = newNum;
-      z.rawZoneName = newName;
-      z.name = newNum ? ("[" + newNum + "] " + newName) : newName;
-      z.address = document.getElementById("ezAddress").value.trim();
-
-      let idCounter = Date.now();
-      const oldHouses = z.houses.slice();
-      z.houses = rawLines.map(function(addr) {
-        const matchedIdx = oldHouses.findIndex(function(oh) { return oh.address === addr; });
-        if (matchedIdx > -1) {
-          const kept = oldHouses.splice(matchedIdx, 1).shift();
-          return kept;
+        target.category = newCat;
+        if (target.category === "보류") {
+          target.holdReason = holdReasonVal;
+          if (!target.holdDate) target.holdDate = getTodayString();
+          target.assignedDate = "";
+          target.firstDate = "";
+          target.secondDate = "";
+          target.members = [];
+        } else {
+          target.holdReason = "";
+          target.holdDate = "";
         }
-        return {
-          id: idCounter++,
-          dong: "",
-          ho: addr,
-          address: addr,
-          memo: "",
-          status: "미방문",
-          updatedBy: ""
-        };
-      });
 
-      saveZones();
-      renderAdminPanel();
-      renderLobby();
-      renderActiveZone();
-      closeEditZoneModal();
-      alert("구역 정보가 수정되었습니다!");
+        target.zoneNum = newNum;
+        target.rawZoneName = newName;
+        target.name = newNum ? ("[" + newNum + "] " + newName) : newName;
+        target.address = newAddr;
+
+        let idCounter = Date.now() + Math.floor(Math.random() * 10000);
+        const oldHouses = (target.houses || []).slice();
+        target.houses = rawLines.map(function(addr) {
+          const matchedIdx = oldHouses.findIndex(function(oh) { return oh.address === addr; });
+          if (matchedIdx > -1) {
+            return oldHouses.splice(matchedIdx, 1).shift();
+          }
+          return {
+            id: idCounter++,
+            dong: "",
+            ho: addr,
+            address: addr,
+            memo: "",
+            status: "미방문",
+            updatedBy: ""
+          };
+        });
+        return serverList;
+      }, function(ok) {
+        if (!ok) return;
+        renderAdminPanel();
+        renderLobby();
+        renderActiveZone();
+        closeEditZoneModal();
+        alert("구역 정보가 수정되었습니다!");
+      });
     }
 
-
     function deleteEntireZone() {
-      const z = ZONES_DATA.find(function(item) { return item.id === editTargetZoneId; });
+      const targetId = editTargetZoneId;
+      const z = ZONES_DATA.find(function(item) { return item.id === targetId; });
       if (!z) return;
       if (!confirm("'" + z.name + "' 구역 카드를 완전히 삭제할까요?\n(이 작업은 되돌릴 수 없습니다.)")) return;
 
-      ZONES_DATA = ZONES_DATA.filter(function(item) { return item.id !== editTargetZoneId; });
-      if (selectedZoneId === editTargetZoneId) selectedZoneId = null;
-
-      saveZones();
-      renderAdminPanel();
-      renderLobby();
-      renderActiveZone();
-      closeEditZoneModal();
-      alert("구역 카드가 삭제되었습니다.");
+      saveZonesTransaction(function(serverList) {
+        return serverList.filter(function(item) { return String(item.id) !== String(targetId); });
+      }, function(ok) {
+        if (!ok) return;
+        if (String(selectedZoneId) === String(targetId)) selectedZoneId = null;
+        renderAdminPanel();
+        renderLobby();
+        renderActiveZone();
+        closeEditZoneModal();
+        alert("구역 카드가 삭제되었습니다.");
+      });
     }
+
+
     function resetAllAssignments() {
       if (!isAdminUser(currentUser)) return;
 
